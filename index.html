@@ -983,28 +983,34 @@
       <!-- Notifications -->
       <div class="section-title" style="margin-top:16px;">Notifications</div>
       <div id="notif-permission-banner" style="display:none; background:rgba(124,58,237,0.1); border:1px solid var(--border); border-radius:16px; padding:14px 16px; margin-bottom:10px; font-size:13px; color:var(--text-muted); line-height:1.5;">
-        ⚠️ Pour recevoir des notifications, installe l'app sur ton écran d'accueil via Safari → Partager → Sur l'écran d'accueil
+        ⚠️ Pour recevoir des notifications en arrière-plan, installe l'app sur ton écran d'accueil (Safari → Partager → Sur l'écran d'accueil)
       </div>
       <div class="settings-group">
         <div class="settings-item" onclick="toggleNotifRappel()">
           <div class="settings-item-left">
             <div class="settings-icon">💪</div>
             <div>
-              <div class="settings-text">Rappel quotidien</div>
-              <div style="font-size:11px; color:var(--text-muted); margin-top:2px;" id="notif-rappel-time-label">Tous les jours</div>
+              <div class="settings-text">Rappel d'entraînement</div>
+              <div style="font-size:11px; color:var(--text-muted); margin-top:2px;" id="notif-rappel-time-label">Désactivé</div>
             </div>
           </div>
           <div class="toggle-switch" id="toggle-notif-rappel"></div>
         </div>
-        <!-- Heure du rappel -->
-        <div class="settings-item" id="notif-time-row" style="display:none;">
+        <!-- Jours d'entraînement -->
+        <div class="settings-item" id="notif-days-row" style="display:none;">
+          <div class="settings-item-left">
+            <div class="settings-icon">📅</div>
+            <div class="settings-text">Jours d'entraînement</div>
+          </div>
+          <div id="notif-days-chips" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+        </div>
+        <!-- Heures par jour -->
+        <div class="settings-item" id="notif-times-row" style="display:none;">
           <div class="settings-item-left">
             <div class="settings-icon">🕐</div>
-            <div class="settings-text">Heure du rappel</div>
+            <div class="settings-text">Heures par jour</div>
           </div>
-          <input type="time" id="notif-time-input" value="18:00"
-            onchange="saveNotifTime(this.value)"
-            style="background:var(--bg4); border:1px solid var(--border); color:var(--text); border-radius:10px; padding:6px 10px; font-size:14px; width:auto; outline:none;" />
+          <div id="notif-times-inputs" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;"></div>
         </div>
         <div class="settings-item" onclick="toggleNotifInactivite()">
           <div class="settings-item-left">
@@ -1021,7 +1027,7 @@
             <div class="settings-icon">📊</div>
             <div>
               <div class="settings-text">Résumé hebdomadaire</div>
-              <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">Chaque dimanche soir</div>
+              <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">Chaque dimanche 20h</div>
             </div>
           </div>
           <div class="toggle-switch" id="toggle-notif-resume"></div>
@@ -2203,7 +2209,22 @@
     // Affichage selon le type d'exercice
     const isIso = ex.type === 'duree';
     document.getElementById('w-reps-section').style.display = isIso ? 'none' : 'block';
-    document.getElementById('w-btn-series').style.display = isIso ? 'none' : 'flex';
+
+    const seriesBtn = document.getElementById('w-btn-series');
+    if (isIso) {
+      // Pour exercice isométrique : bouton "Commencer" qui lance le timer
+      seriesBtn.style.display = 'flex';
+      seriesBtn.textContent = '▶ Commencer';
+      seriesBtn.disabled = false;
+      seriesBtn.style.opacity = '1';
+      seriesBtn.onclick = validateSerie;
+    } else {
+      seriesBtn.style.display = 'flex';
+      seriesBtn.textContent = '✓ Série terminée';
+      seriesBtn.disabled = false;
+      seriesBtn.style.opacity = '1';
+      seriesBtn.onclick = validateSerie;
+    }
 
     if (!isIso) {
       const displayReps = workout.currentReps || ex.reps;
@@ -2272,48 +2293,6 @@
       return;
     }
     doValidateSerie(null);
-  }
-
-  // ── Timer isométrique ──
-  let isoInterval = null;
-
-  function startIsoTimer(seconds) {
-    workout.isoRunning = true;
-    workout.isoLeft = seconds;
-    workout.isoTotal = seconds;
-
-    document.getElementById('w-iso-card').style.display = 'block';
-    document.getElementById('w-btn-series').style.display = 'none';
-    updateIsoUI();
-
-    isoInterval = setInterval(() => {
-      workout.isoLeft--;
-      updateIsoUI();
-      if (workout.isoLeft <= 0) {
-        clearInterval(isoInterval);
-        endIsoTimer();
-      }
-    }, 1000);
-  }
-
-  function updateIsoUI() {
-    const circumference = 2 * Math.PI * 70;
-    const progress = workout.isoLeft / workout.isoTotal;
-    document.getElementById('iso-ring').style.strokeDashoffset = circumference * (1 - progress);
-    document.getElementById('w-iso-val').textContent = workout.isoLeft;
-  }
-
-  function endIsoTimer() {
-    workout.isoRunning = false;
-    document.getElementById('w-iso-card').style.display = 'none';
-    document.getElementById('w-btn-series').style.display = 'flex';
-    playSound('end');
-    doValidateSerie(null);
-  }
-
-  function skipIso() {
-    clearInterval(isoInterval);
-    endIsoTimer();
   }
 
   // ── Chrono en arrière-plan (Page Visibility API) ──
@@ -2691,8 +2670,153 @@
     showToast(settings.son ? 'Sons activés 🔊' : 'Sons désactivés 🔕');
   }
 
+  // ══ SERVICE WORKER (inline blob) ══
+  async function registerServiceWorker() {
+    if (!('serviceWorker' in navigator)) return null;
+    try {
+      const swCode = `
+        self.addEventListener('install', e => self.skipWaiting());
+        self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+          
+        let timers = new Map();
+          
+        function scheduleNext(tag, delay, title, body, data) {
+          if (timers.has(tag)) clearTimeout(timers.get(tag));
+          const id = setTimeout(() => {
+            self.registration.showNotification(title, {
+              body,
+              icon: '/icon-192.png',
+              badge: '/icon-192.png',
+              vibrate: [200, 100, 200],
+              tag,
+              data,
+              renotify: true
+            });
+            scheduleNext(tag, 24*60*60*1000, title, body, data);
+          }, delay);
+          timers.set(tag, id);
+        }
+          
+        self.addEventListener('message', e => {
+          if (e.data.type === 'SCHEDULE') {
+            const { tag, delay, title, body, data } = e.data;
+            scheduleNext(tag, delay, title, body, data);
+          }
+          if (e.data.type === 'CANCEL') {
+            if (timers.has(e.data.tag)) {
+              clearTimeout(timers.get(e.data.tag));
+              timers.delete(e.data.tag);
+            }
+          }
+          if (e.data.type === 'CANCEL_ALL') {
+            timers.forEach(t => clearTimeout(t));
+            timers.clear();
+          }
+        });
+          
+        self.addEventListener('notificationclick', e => {
+          e.notification.close();
+          e.waitUntil(clients.openWindow('/'));
+        });
+      `;
+      const blob = new Blob([swCode], { type: 'application/javascript' });
+      const swUrl = URL.createObjectURL(blob);
+      const reg = await navigator.serviceWorker.register(swUrl);
+      await navigator.serviceWorker.ready;
+      URL.revokeObjectURL(swUrl);
+      return reg;
+    } catch (e) {
+      console.log('SW registration failed:', e);
+      return null;
+    }
+  }
+
   // ══ NOTIFICATIONS ══
   let swRegistration = null;
+
+  // ── UI: Jours d'entraînement ──
+  const DAY_LABELS = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
+  const DAY_NAMES = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+
+  function renderNotifDaysChips() {
+    const container = document.getElementById('notif-days-chips');
+    const days = settings.notifWorkoutDays || [];
+    container.innerHTML = DAY_LABELS.map((label, i) => {
+      const active = days.includes(i);
+      return `
+        <button onclick="toggleNotifDay(${i})"
+          style="flex:1; min-width:40px; padding:8px 4px; border-radius:12px; border:1px solid ${active ? 'var(--accent)' : 'var(--border)'};
+                 background:${active ? 'var(--accent-subtle)' : 'var(--bg4)'}; color:${active ? 'var(--accent-light)' : 'var(--text)'};
+                 font-size:12px; font-weight:600; cursor:pointer; transition:all 0.2s;">
+          ${label}
+        </button>
+      `;
+    }).join('');
+  }
+
+  function toggleNotifDay(day) {
+    if (!settings.notifWorkoutDays) settings.notifWorkoutDays = [];
+    const idx = settings.notifWorkoutDays.indexOf(day);
+    if (idx >= 0) settings.notifWorkoutDays.splice(idx, 1);
+    else settings.notifWorkoutDays.push(day).sort((a,b)=>a-b);
+    DB.set('settings', settings);
+    renderNotifDaysChips();
+    renderNotifTimesInputs();
+    updateNotifRappelLabel();
+    scheduleAllNotifications();
+  }
+
+  // ── UI: Heures par jour ──
+  function renderNotifTimesInputs() {
+    const container = document.getElementById('notif-times-inputs');
+    const days = settings.notifWorkoutDays || [];
+    if (days.length === 0) {
+      container.innerHTML = '<div style="color:var(--text-muted); font-size:13px; width:100%; text-align:center;">Sélectionne au moins un jour</div>';
+      return;
+    }
+    container.innerHTML = days.map(day => {
+      const time = settings.notifWorkoutTimes[day] || '18:00';
+      return `
+        <div style="display:flex; align-items:center; gap:8px; background:var(--bg4); border:1px solid var(--border); border-radius:12px; padding:10px 12px; min-width:140px;">
+          <span style="font-size:12px; color:var(--text-muted); min-width:50px;">${DAY_LABELS[day]}</span>
+          <input type="time" value="${time}"
+            onchange="saveNotifTimeForDay(${day}, this.value)"
+            style="flex:1; background:var(--bg3); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:6px 10px; font-size:14px; outline:none;" />
+        </div>
+      `;
+    }).join('');
+  }
+
+  function saveNotifTimeForDay(day, val) {
+    if (!settings.notifWorkoutTimes) settings.notifWorkoutTimes = {};
+    settings.notifWorkoutTimes[day] = val;
+    DB.set('settings', settings);
+    updateNotifRappelLabel();
+    scheduleAllNotifications();
+    showToast(`${DAY_LABELS[day]} → ${val} ✓`);
+  }
+
+  function updateNotifRappelLabel() {
+    const el = document.getElementById('notif-rappel-time-label');
+    const days = settings.notifWorkoutDays || [];
+    if (!settings.notifRappel || days.length === 0) {
+      el.textContent = 'Désactivé';
+      return;
+    }
+    if (days.length === 7) {
+      el.textContent = 'Tous les jours';
+    } else {
+      const labels = days.map(d => DAY_LABELS[d]).join(', ');
+      el.textContent = labels;
+    }
+  }
+
+  function updateNotifRappelUI() {
+    const show = settings.notifRappel;
+    document.getElementById('notif-days-row').style.display = show ? 'flex' : 'none';
+    document.getElementById('notif-times-row').style.display = show ? 'flex' : 'none';
+    updateNotifRappelLabel();
+  }
 
   async function initNotifications() {
     if (!('Notification' in window)) {
@@ -2700,28 +2824,21 @@
       return;
     }
 
-    // Tente d'enregistrer un SW minimal si supporté (pas via blob:, mais via data: ne fonctionne pas non plus)
-    // On utilise directement new Notification() — fonctionne si permission granted
-    // Sur iOS PWA, Notification.permission peut exister mais new Notification() peut nécessiter un SW
-    // On tente le SW uniquement si ServiceWorker disponible
-    if ('serviceWorker' in navigator) {
-      try {
-        // Utilise un SW inline via un fichier séparé n'est pas possible dans une PWA single-file
-        // Fallback : on enregistre le SW déjà présent si disponible, sinon on utilisera new Notification
-        const existing = await navigator.serviceWorker.getRegistration();
-        if (existing) swRegistration = existing;
-      } catch(e) {}
-    }
+    // Register SW for background notifications
+    swRegistration = await registerServiceWorker();
+
+    // Default workout days/times if not set
+    if (!settings.notifWorkoutDays) settings.notifWorkoutDays = [1, 2, 3, 4, 5];
+    if (!settings.notifWorkoutTimes) settings.notifWorkoutTimes = {};
 
     // Restore toggles
     document.getElementById('toggle-notif-rappel').classList.toggle('on', !!settings.notifRappel);
     document.getElementById('toggle-notif-inactif').classList.toggle('on', !!settings.notifInactif);
     document.getElementById('toggle-notif-resume').classList.toggle('on', !!settings.notifResume);
-    if (settings.notifRappel) {
-      document.getElementById('notif-time-row').style.display = 'flex';
-      document.getElementById('notif-time-input').value = settings.notifTime || '18:00';
-      document.getElementById('notif-rappel-time-label').textContent = `Tous les jours à ${settings.notifTime || '18:00'}`;
-    }
+    
+    updateNotifRappelUI();
+    renderNotifDaysChips();
+    renderNotifTimesInputs();
 
     if (Notification.permission === 'granted') {
       scheduleAllNotifications();
@@ -2746,24 +2863,24 @@
     return result === 'granted';
   }
 
-  function sendNotification(title, body, icon = '💪') {
+  function sendNotification(title, body, tag = 'forge-notif', data = {}) {
     if (Notification.permission !== 'granted') return;
     try {
-      // Essaie via SW si disponible (meilleur support sur Android)
       if (swRegistration) {
         swRegistration.showNotification(title, {
           body,
           icon: '/icon-192.png',
           badge: '/icon-192.png',
           vibrate: [200, 100, 200],
-          tag: 'forge-notif'
+          tag,
+          data,
+          renotify: true
         });
       } else {
-        // Fallback direct (fonctionne sur desktop et iOS PWA récente)
         new Notification(title, { body });
       }
-    } catch(e) {
-      try { new Notification(title, { body }); } catch(e2) {}
+    } catch (e) {
+      try { new Notification(title, { body }); } catch (e2) {}
     }
   }
 
@@ -2773,7 +2890,6 @@
       showToast('⚠️ Permission refusée — vérifie les réglages');
       return;
     }
-    // Délai court pour que le navigateur ait le temps de traiter la permission
     setTimeout(() => {
       sendNotification('🧪 Test FORGE', 'Les notifications fonctionnent ! 💪');
       showToast('✅ Notification envoyée !');
@@ -2785,18 +2901,15 @@
       const ok = await requestNotifPermission();
       if (!ok) return;
       settings.notifRappel = true;
-      document.getElementById('notif-time-row').style.display = 'flex';
-      const t = settings.notifTime || '18:00';
-      document.getElementById('notif-rappel-time-label').textContent = `Tous les jours à ${t}`;
-      showToast('Rappel quotidien activé ✓');
+      showToast("Rappel d'entraînement activé ✓");
     } else {
       settings.notifRappel = false;
-      document.getElementById('notif-time-row').style.display = 'none';
-      document.getElementById('notif-rappel-time-label').textContent = 'Tous les jours';
-      showToast('Rappel quotidien désactivé');
+      showToast("Rappel d'entraînement désactivé");
+      if (swRegistration?.active) swRegistration.active.postMessage({ type: 'CANCEL_ALL' });
     }
     DB.set('settings', settings);
     document.getElementById('toggle-notif-rappel').classList.toggle('on', settings.notifRappel);
+    updateNotifRappelUI();
     scheduleAllNotifications();
   }
 
@@ -2830,16 +2943,13 @@
     scheduleAllNotifications();
   }
 
-  function saveNotifTime(val) {
-    settings.notifTime = val;
-    DB.set('settings', settings);
-    document.getElementById('notif-rappel-time-label').textContent = `Tous les jours à ${val}`;
-    scheduleAllNotifications();
-    showToast(`Rappel réglé à ${val} ✓`);
-  }
-
+  // ── Planification via Service Worker ──
   function scheduleAllNotifications() {
-    // Annule les anciens timers
+    // Cancel all existing SW timers
+    if (swRegistration?.active) {
+      swRegistration.active.postMessage({ type: 'CANCEL_ALL' });
+    }
+    // Also clear any legacy window timers
     if (window._notifTimers) window._notifTimers.forEach(clearTimeout);
     window._notifTimers = [];
 
@@ -2847,18 +2957,37 @@
 
     const now = new Date();
 
-    // ── Rappel quotidien ──
-    if (settings.notifRappel) {
-      const [h, m] = (settings.notifTime || '18:00').split(':').map(Number);
-      const next = new Date();
-      next.setHours(h, m, 0, 0);
-      if (next <= now) next.setDate(next.getDate() + 1);
-      const delay = next - now;
-      const t = setTimeout(() => {
-        sendNotification('💪 C\'est l\'heure de s\'entraîner !', 'FORGE t\'attend. Lance ta séance maintenant.', '💪');
-        scheduleAllNotifications(); // replanifie pour demain
-      }, delay);
-      window._notifTimers.push(t);
+    // ── Rappel entraînement (jours sélectionnés) ──
+    if (settings.notifRappel && settings.notifWorkoutDays?.length) {
+      settings.notifWorkoutDays.forEach(day => {
+        const timeStr = settings.notifWorkoutTimes?.[day] || '18:00';
+        const [h, m] = timeStr.split(':').map(Number);
+        
+        // Calculate next occurrence of this day
+        const next = new Date();
+        const currentDay = next.getDay();
+        let daysUntil = (day - currentDay + 7) % 7;
+        if (daysUntil === 0) {
+          // Today - check if time already passed
+          next.setHours(h, m, 0, 0);
+          if (next <= now) daysUntil = 7;
+        } else {
+          next.setDate(next.getDate() + daysUntil);
+          next.setHours(h, m, 0, 0);
+        }
+        
+        const delay = next - now;
+        if (delay > 0 && swRegistration?.active) {
+          swRegistration.active.postMessage({
+            type: 'SCHEDULE',
+            tag: `workout-${day}`,
+            delay,
+            title: "💪 C'est l'heure de s'entraîner !",
+            body: `Jour de ${DAY_NAMES[day]} — FORGE t'attend. Lance ta séance !`,
+            data: { type: 'workout', day }
+          });
+        }
+      });
     }
 
     // ── Rappel inactivité ──
@@ -2871,47 +3000,47 @@
         : 99;
 
       if (joursInactif >= 3) {
-        // Envoie immédiatement si déjà 3j+
         setTimeout(() => {
           sendNotification(
             `😴 ${joursInactif} jours sans entraînement !`,
-            'Le muscle attend. Reprends là où tu t\'es arrêté.',
-            '😴'
+            "Le muscle attend. Reprends là où tu t'es arrêté.",
+            'inactivity-immediate',
+            { type: 'inactivity' }
           );
         }, 2000);
       } else {
-        // Planifie dans (3 - joursInactif) jours
         const remaining = (3 - joursInactif) * 24 * 60 * 60 * 1000;
-        const t = setTimeout(() => {
-          sendNotification('😴 3 jours sans séance !', 'Ton corps a besoin de toi. Lance une séance maintenant.', '😴');
-        }, remaining);
-        window._notifTimers.push(t);
+        if (swRegistration?.active) {
+          swRegistration.active.postMessage({
+            type: 'SCHEDULE',
+            tag: 'inactivity',
+            delay: remaining,
+            title: '😴 3 jours sans séance !',
+            body: 'Ton corps a besoin de toi. Lance une séance maintenant.',
+            data: { type: 'inactivity' }
+          });
+        }
       }
     }
 
     // ── Résumé hebdomadaire (dimanche 20h) ──
     if (settings.notifResume) {
       const next = new Date();
-      const dayOfWeek = next.getDay(); // 0 = dimanche
+      const dayOfWeek = next.getDay();
       const daysUntilSunday = dayOfWeek === 0 ? 7 : 7 - dayOfWeek;
       next.setDate(next.getDate() + daysUntilSunday);
       next.setHours(20, 0, 0, 0);
       const delay = next - now;
-      const t = setTimeout(() => {
-        const week = historique.filter(h => {
-          const d = new Date(h.date);
-          return (now - d) / (1000 * 60 * 60 * 24) <= 7;
+      if (delay > 0 && swRegistration?.active) {
+        swRegistration.active.postMessage({
+          type: 'SCHEDULE',
+          tag: 'weekly-summary',
+          delay,
+          title: '📊 Résumé de ta semaine',
+          body: "Calculé au moment de l'envoi",
+          data: { type: 'summary' }
         });
-        sendNotification(
-          `📊 Résumé de ta semaine`,
-          week.length > 0
-            ? `${week.length} séance${week.length > 1 ? 's' : ''} cette semaine. Bravo ! 🏆`
-            : 'Aucune séance cette semaine. La semaine prochaine sera la bonne ! 💪',
-          '📊'
-        );
-        scheduleAllNotifications();
-      }, delay);
-      window._notifTimers.push(t);
+      }
     }
   }
 
