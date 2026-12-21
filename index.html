@@ -482,7 +482,8 @@
     .timer-ring-progress {
       fill: none; stroke: var(--accent-light); stroke-width: 6;
       stroke-linecap: round;
-      transition: stroke-dashoffset 1s linear;
+      stroke-dasharray: 439.82;
+      stroke-dashoffset: 0;
       filter: drop-shadow(0 0 8px rgba(168,85,247,0.5));
     }
     .timer-value {
@@ -1311,8 +1312,7 @@
         <div class="timer-ring-container">
           <svg width="160" height="160" viewBox="0 0 160 160">
             <circle class="timer-ring-bg" cx="80" cy="80" r="70"/>
-            <circle class="timer-ring-progress" id="timer-ring" cx="80" cy="80" r="70"
-              stroke-dasharray="439.82" stroke-dashoffset="0"/>
+            <circle class="timer-ring-progress" id="timer-ring" cx="80" cy="80" r="70"/>
           </svg>
           <div class="timer-value">
             <div class="timer-seconds" id="w-timer-val">0</div>
